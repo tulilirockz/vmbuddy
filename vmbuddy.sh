@@ -30,9 +30,8 @@ Usage:
 
 	${VMBUDDY_BINARY_NAME}
 	${VMBUDDY_BINARY_NAME} [IMAGE...]
-	${VMBUDDY_BINARY_NAME} --iso /path/to/iso /path/to/image
 	${VMBUDDY_BINARY_NAME} --cpu 8 --ram 16G /path/to/image
-	${VMBUDDY_BINARY_NAME} --accel native-drm --iso /path/to/iso
+	${VMBUDDY_BINARY_NAME} --accel native-drm /path/to/image
 
 Options:
 
@@ -49,7 +48,6 @@ Options:
 	--display/-d:			QEMU display type (sdl/gtk/console/none)
 	--ram/-r:			RAM to be allocated to the virtual machine (i.e. 8G, 400M)
 	--cpu/-c:			Virtual CPUs to be allocated to the virtual machine (i.e. 8)
-	--iso/-i:			ISO file to be mounted (and booted) to the virtual machine (/path/to/iso)
 	--audio-type/--audio:		Type of audio device to be allocated to the VM (pipewire/pulseaudio/ich9/none)
 	--dry-run:			Only print the QEMU command generated
 	--flatpak/-f:			Run with QEMU flatpak
@@ -87,7 +85,6 @@ QEMU_RUNNER_DISPLAY_TYPE="${QEMU_RUNNER_DISPLAY_TYPE:-gtk}"
 QEMU_RUNNER_DRY_RUN="${QEMU_RUNNER_DRY_RUN:-0}"
 QEMU_RUNNER_MACHINE_TYPE="${QEMU_RUNNER_MACHINE_TYPE:-uefi}"
 QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-}"
-QEMU_RUNNER_ISO_FILE="${QEMU_RUNNER_ISO_FILE:-}"
 QEMU_RUNNER_IMAGE_FILES=( ${QEMU_RUNNER_IMAGE_FILES} )
 QEMU_RUNNER_VOLUMES=( ${QEMU_RUNNER_VOLUMES} )
 QEMU_RUNNER_PORTS=( ${QEMU_RUNNER_PORTS} )
@@ -104,14 +101,6 @@ QEMU_RUNNER_ARCHITECTURE="${QEMU_RUNNER_ARCHITECTURE:-$(uname -m)}"
 QEMU_RUNNER_BINARY="${QEMU_RUNNER_BINARY:-$(system_or_fallback "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" "flatpak run --command=qemu-system-${QEMU_RUNNER_ARCHITECTURE} org.virt_manager.virt-manager")}"
 VMBUDDY_CREATE_IMAGE_FILES="${VMBUDDY_CREATE_IMAGE_FILES:-0}"
 VMBUDDY_CREATE_SIZE="${VMBUDDY_CREATE_SIZE:-20G}"
-
-# We want to use flathub whenever possible, but if the system stack is available then use that
-if [ "${VMBUDDY_AUTODETECT_QEMU}" == "1" ] && command -v "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" &>/dev/null ; then
-  [ -e "/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2"
-  [ -e "/usr/share/OVMF/OVMF_CODE_4M.fd" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/OVMF/OVMF_CODE_4M.fd"  
-else
-  QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-code.fd"
-fi
 
 while :; do
   case $1 in
@@ -265,13 +254,6 @@ while :; do
         invalid_args_die
       fi
       ;;
-    -i | --iso)
-      if [ -n "$2" ]; then
-        QEMU_RUNNER_ISO_FILE="$2"
-        shift
-        shift
-      fi
-      ;;
     -c | --cpu)
       if [ -n "$2" ]; then
         QEMU_RUNNER_CPUS="${2}"
@@ -333,13 +315,26 @@ while :; do
   esac
 done
 
+
+# We want to use flathub whenever possible, but if the system stack is available then use that
+if [ "${VMBUDDY_AUTODETECT_QEMU}" == "1" ] && command -v "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" &>/dev/null && [ "${QEMU_RUNNER_UEFI_BINARY}" == "" ]; then
+  [ -e "/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2"
+  [ -e "/usr/share/OVMF/OVMF_CODE_4M.fd" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/OVMF/OVMF_CODE_4M.fd"  
+else
+  QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-code.fd"
+fi
+
+
+
 if [ "${QEMU_RUNNER_DRY_RUN}" == "1" ] ; then
   DRY_RUN_ARGUMENTS=("echo")
 fi
 
 if [ "${VMBUDDY_CREATE_IMAGE_FILES}" == "1" ] ; then  
   for IMAGE_FILE in "${QEMU_RUNNER_IMAGE_FILES[@]}" ; do
-    if [ ! -e "${IMAGE_FILE}" ] ; then
+    FILETYPE="${IMAGE_FILE##*.}"
+    FILETYPE="${FILETYPE//img/raw}"
+    if [ ! -e "${IMAGE_FILE}" ] && [ "${FILETYPE}" == "raw" ] ; then
        ${DRY_RUN_ARGUMENTS} fallocate -l "${VMBUDDY_CREATE_SIZE}" "${IMAGE_FILE}"
     fi
   done
@@ -482,19 +477,23 @@ if [ "${QEMU_RUNNER_TPM2}" == "1" ] ; then
   )
 fi
 
-if [ -n "${QEMU_RUNNER_ISO_FILE}" ] ; then
-  ISO_FILE_ARGUMENTS=(
-     "-boot" "d"
-     "-drive" "media=cdrom,file=${QEMU_RUNNER_ISO_FILE},readonly=on" 
-  )
-fi
-
 if [ -n "${QEMU_RUNNER_IMAGE_FILES[*]}" ] ; then
   IMAGE_FILE_ARGUMENTS=(
     "-device" "virtio-scsi-pci,id=scsi"
   )
   HD_NUMBER=1
+  HAS_ISO=0
   for IMAGE_FILE in "${QEMU_RUNNER_IMAGE_FILES[@]}" ; do
+    FILETYPE="${IMAGE_FILE##*.}"
+    FILETYPE="${FILETYPE//img/raw}"
+    if [ "${FILETYPE}" == "iso" ]; then
+      HAS_ISO=1
+      IMAGE_FILE_ARGUMENTS+=(
+       "-drive" "media=cdrom,file=${IMAGE_FILE},readonly=on" 
+      )
+      continue
+    fi
+
     FILETYPE="${IMAGE_FILE##*.}"
     FILETYPE="${FILETYPE//img/raw}"
     IMAGE_FILE_ARGUMENTS+=(
@@ -503,6 +502,11 @@ if [ -n "${QEMU_RUNNER_IMAGE_FILES[*]}" ] ; then
     )
     HD_NUMBER=$(( HD_NUMBER + 1))
   done
+  if [ "${HAS_ISO}" == 1 ] ; then
+    IMAGE_FILE_ARGUMENTS+=(
+      "-boot" "d"
+    )
+  fi 
 fi
 
 if [ "${QEMU_RUNNER_AUDIO_TYPE}" == "ich9" ] ; then
@@ -575,7 +579,6 @@ exec ${DRY_RUN_ARGUMENTS} ${QEMU_RUNNER_BINARY} \
   "${DISPLAY_ARGUMENTS[@]}" \
   "${VIRGL_ARGUMENTS[@]}" \
   "${VENUS_ARGUMENTS[@]}" \
-  "${ISO_FILE_ARGUMENTS[@]}" \
   "${IMAGE_FILE_ARGUMENTS[@]}" \
   "${SANDBOX_ARGUMENTS[@]}" \
   ${QEMU_EXTRA_ARGS}
