@@ -23,47 +23,6 @@ invalid_args_check() {
   fi
 }
 
-show_help()
-{
-	cat <<EOF
-Usage:
-
-	${VMBUDDY_BINARY_NAME}
-	${VMBUDDY_BINARY_NAME} [IMAGE...]
-	${VMBUDDY_BINARY_NAME} --cpu 8 --ram 16G /path/to/image
-	${VMBUDDY_BINARY_NAME} --accel native-drm /path/to/image
-
-Options:
-
-	--architecture/--arch:			Architecture to use when running QEMU (enables software emulation) (default: $(uname -m))
-	--create:			Allocate space for non-existent disk images
-	--create-size:			Size for newly create disk images
-	--volume/-v:			Path to folder to be shared to the virtual machine (via 9p), can be specified multiple times. (format: source:mount_tag, if no tag is specified the folder name with be the tag)
-	--port/-p:			Ports to be shared from/to the guest from/to the host, can be specified multiple times. (format: host_port:guest_port, if no guest port is specified it'll be the same as the host's)
-	--no-network:			Run VM without a network connection
-	--binary/-b:			QEMU binary to be used (i.e.: qemu-system-$(uname -m))
-	--uefi-binary/-u:		QEMU UEFI binary to be used (i.e.: /path/to/edk2)
-	--machine-type/--machine/-m:	Firmware used to boot the virtual machine (uefi/bios)
-	--acceleration-type/--accel/-a:	Method for GPU acceleration on the virtual machine (native-drm/venus/virgl/none)
-	--display/-d:			QEMU display type (sdl/gtk/console/none)
-	--ram/-r:			RAM to be allocated to the virtual machine (i.e. 8G, 400M)
-	--cpu/-c:			Virtual CPUs to be allocated to the virtual machine (i.e. 8)
-	--audio-type/--audio:		Type of audio device to be allocated to the VM (pipewire/pulseaudio/ich9/none)
-	--dry-run:			Only print the QEMU command generated
-	--flatpak/-f:			Run with QEMU flatpak
-	--no-vsock:			Launch without VSock integration
-	--vsock-cid:			ID for vsock socket (default: random number)
-	--no-tpm:			Launch without TPM2 software emulation
-	--no-sandbox:			Launch without QEMU sandboxing capabilities
-	--tpm-swtpm-binary:		Binary to be used for swtpm (i.e.: swtpm)
-	--tpm-swtpm-setup-binary:	Binary to be used for swtpm_setup (i.e.: swtpm_setup)
-	--tpm-state-dir:		Directory to be used to store TPM2 state (default: ${XDG_DATA_DIR:-${HOME}/.local/share}/vmbuddy/tpmstate)
-	--verbose/--debug:		Show more verbosity
-	--version:			Show version
-	--help/-h:			Show this help
-EOF
-}
-
 system_or_fallback() {
   BINARY_TO_CHECK=$1
   FALLBACK_BINARY=$2
@@ -101,6 +60,48 @@ QEMU_RUNNER_ARCHITECTURE="${QEMU_RUNNER_ARCHITECTURE:-$(uname -m)}"
 QEMU_RUNNER_BINARY="${QEMU_RUNNER_BINARY:-$(system_or_fallback "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" "flatpak run --command=qemu-system-${QEMU_RUNNER_ARCHITECTURE} org.virt_manager.virt-manager")}"
 VMBUDDY_CREATE_IMAGE_FILES="${VMBUDDY_CREATE_IMAGE_FILES:-0}"
 VMBUDDY_CREATE_SIZE="${VMBUDDY_CREATE_SIZE:-20G}"
+
+
+
+show_help()
+{
+	cat <<EOF
+Usage:
+
+	${VMBUDDY_BINARY_NAME}
+	${VMBUDDY_BINARY_NAME} [IMAGE...]
+	${VMBUDDY_BINARY_NAME} --cpu 8 --ram 16G /path/to/image
+	${VMBUDDY_BINARY_NAME} --accel native-drm /path/to/image
+
+Options:
+
+	--architecture/--arch:		Architecture to use when running QEMU (enables software emulation) (default: ${QEMU_RUNNER_ARCHITECTURE})
+	--create:			Allocate space for non-existent disk images (default: ${VMBUDDY_CREATE_IMAGE_FILES})
+	--create-size:			Size for newly create disk images (default: ${VMBUDDY_CREATE_SIZE})
+	--volume/-v:			Path to folder to be shared to the virtual machine (via 9p), can be specified multiple times. (format: source:mount_tag, if no tag is specified the folder name with be the tag) (default: none)
+	--port/-p:			Ports to be shared from/to the guest from/to the host, can be specified multiple times. (format: host_port:guest_port, if no guest port is specified it'll be the same as the host's) (default: none)
+	--no-network:			Run VM without a network connection (default: false)
+	--binary/-b:			QEMU binary to be used (default: ${QEMU_RUNNER_BINARY})
+	--uefi-binary/-u:		QEMU UEFI binary to be used (i.e.: /path/to/edk2)
+	--machine-type/--machine/-m:	Firmware used to boot the virtual machine (uefi/bios) (default: ${QEMU_RUNNER_MACHINE_TYPE})
+	--acceleration-type/--accel/-a:	Method for GPU acceleration on the virtual machine (native-drm/venus/virgl/none) (default: ${QEMU_RUNNER_ACCELERATION_TYPE})
+	--display/-d:			QEMU display type (sdl/gtk/console/none) (default: ${QEMU_RUNNER_DISPLAY_TYPE})
+	--ram/-r:			RAM to be allocated to the virtual machine (i.e. 8G, 400M) (default: ${QEMU_RUNNER_RAM})
+	--cpu/-c:			Virtual CPUs to be allocated to the virtual machine (i.e. 8) (default: ${QEMU_RUNNER_CPUS})
+	--audio-type/--audio:		Type of audio device to be allocated to the VM (pipewire/pulseaudio/ich9/none) (default: ${QEMU_RUNNER_AUDIO_TYPE})
+	--dry-run:			Only print the QEMU command generated (default: false)
+	--flatpak/-f:			Run with QEMU flatpak (default: false)
+	--no-vsock:			Launch without VSock integration (default: false)
+	--vsock-cid:			ID for vsock socket (default: random number) (default: ${QEMU_RUNNER_VSOCK_CID})
+	--no-tpm:			Launch without TPM2 software emulation (default: false)
+	--no-sandbox:			Launch without QEMU sandboxing capabilities (default: false)
+	--tpm-swtpm-binary:		Binary to be used for swtpm (default: ${QEMU_RUNNER_SWTPM_BINARY})
+	--tpm-swtpm-setup-binary:	Binary to be used for swtpm_setup (default: ${QEMU_RUNNER_SWTPM_SETUP_BINARY})
+	--tpm-state-dir:		Directory to be used to store TPM2 state (default: ${QEMU_RUNNER_TPM_STATE_DIR})
+	--verbose/--debug:		Show more verbosity (default: false)
+	--help/-h:			Show this help
+EOF
+}
 
 while :; do
   case $1 in
