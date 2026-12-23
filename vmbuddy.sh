@@ -9,6 +9,7 @@ invalid_args_die() {
   exit 1
 }
 
+
 invalid_args_check() {
   USER_VALUE="${1}"
   shift
@@ -47,6 +48,10 @@ QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-}"
 QEMU_RUNNER_IMAGE_FILES=( ${QEMU_RUNNER_IMAGE_FILES} )
 QEMU_RUNNER_VOLUMES=( ${QEMU_RUNNER_VOLUMES} )
 QEMU_RUNNER_PORTS=( ${QEMU_RUNNER_PORTS} )
+QEMU_RUNNER_SECURE_BOOT="${QEMU_RUNNER_SECURE_BOOT:-1}"
+QEMU_RUNNER_OVERWRITE_NVRAM="${QEMU_RUNNER_OVERWRITE_NVRAM:-0}"
+QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE="${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE:-${XDG_DATA_DIR:-$HOME/.local/share}/vmbuddy/nvram.fd}"
+QEMU_RUNNER_SECURE_BOOT_VARS_FILE="${QEMU_RUNNER_SECURE_BOOT_VARS_FILE:-}"
 VMBUDDY_AUTODETECT_QEMU="${VMBUDDY_AUTODETECT_QEMU:-1}"
 QEMU_RUNNER_TPM2="${QEMU_RUNNER_TPM2:-1}"
 QEMU_RUNNER_TPM_STATE_DIR="${QEMU_RUNNER_TPM_STATE_DIR:-${XDG_DATA_DIR:-$HOME/.local/share}/vmbuddy/tpmstate}"
@@ -60,8 +65,6 @@ QEMU_RUNNER_ARCHITECTURE="${QEMU_RUNNER_ARCHITECTURE:-$(uname -m)}"
 QEMU_RUNNER_BINARY="${QEMU_RUNNER_BINARY:-$(system_or_fallback "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" "flatpak run --command=qemu-system-${QEMU_RUNNER_ARCHITECTURE} org.virt_manager.virt-manager")}"
 VMBUDDY_CREATE_IMAGE_FILES="${VMBUDDY_CREATE_IMAGE_FILES:-0}"
 VMBUDDY_CREATE_SIZE="${VMBUDDY_CREATE_SIZE:-20G}"
-
-
 
 show_help()
 {
@@ -89,9 +92,13 @@ Options:
 	--ram/-r:			RAM to be allocated to the virtual machine (i.e. 8G, 400M) (default: ${QEMU_RUNNER_RAM})
 	--cpu/-c:			Virtual CPUs to be allocated to the virtual machine (i.e. 8) (default: ${QEMU_RUNNER_CPUS})
 	--audio-type/--audio:		Type of audio device to be allocated to the VM (pipewire/pulseaudio/ich9/none) (default: ${QEMU_RUNNER_AUDIO_TYPE})
+	--nvram:			Path to NVRAM to store Secure Boot variables (default: "${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE}")
+	--vars-file:			Vars file to use as a template for NVRAM for Secure Boot (default: "${QEMU_RUNNER_SECURE_BOOT_VARS_FILE}")
+	--overwrite-nvram:			Reset NVRAM state (default: false)
 	--dry-run:			Only print the QEMU command generated (default: false)
 	--flatpak/-f:			Run with QEMU flatpak (default: false)
 	--no-vsock:			Launch without VSock integration (default: false)
+	--no-secure-boot:			Launch without UEFI Secure Boot (default: false)
 	--vsock-cid:			ID for vsock socket (default: random number) (default: ${QEMU_RUNNER_VSOCK_CID})
 	--no-tpm:			Launch without TPM2 software emulation (default: false)
 	--no-sandbox:			Launch without QEMU sandboxing capabilities (default: false)
@@ -108,11 +115,21 @@ while :; do
     -f | --flatpak)
       shift
       QEMU_RUNNER_BINARY="flatpak run --command=qemu-system-${QEMU_RUNNER_ARCHITECTURE} org.virt_manager.virt-manager"
-      QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-code.fd"
+      QEMU_RUNNER_CP_COMMAND="flatpak run --command=cp org.virt_manager.virt-manager"
+      QEMU_RUNNER_SECURE_BOOT_VARS_FILE="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE//x86_64/i386}-vars.fd"
+      CODE_SUFFIX="code"
+      if [ "${QEMU_RUNNER_SECURE_BOOT}" == 1 ] ; then
+        CODE_SUFFIX="secure-code"
+      fi
+      QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-${CODE_SUFFIX}.fd"
       ;;
     --no-tpm)
       shift
       QEMU_RUNNER_TPM2="0"
+      ;;
+    --no-secure-boot)
+      shift
+      QEMU_RUNNER_SECURE_BOOT="0"
       ;;
     --no-network)
       shift
@@ -125,6 +142,28 @@ while :; do
     --no-vsock)
       shift
       QEMU_RUNNER_VSOCK="0"
+      ;;
+    --nvram)
+      if [ -n "$2" ]; then
+        QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE="${2}"
+        shift
+        shift
+      else
+        invalid_args_die
+      fi
+      ;;
+    --overwrite-nvram)
+      shift
+      QEMU_RUNNER_OVERWRITE_NVRAM="1"
+      ;;
+    --vars-file)
+      if [ -n "$2" ]; then
+        QEMU_RUNNER_SECURE_BOOT_VARS_FILE="${2}"
+        shift
+        shift
+      else
+        invalid_args_die
+      fi
       ;;
     --tpm-swtpm-binary)
       if [ -n "$2" ]; then
@@ -321,11 +360,17 @@ done
 if [ "${VMBUDDY_AUTODETECT_QEMU}" == "1" ] && command -v "qemu-system-${QEMU_RUNNER_ARCHITECTURE}" &>/dev/null && [ "${QEMU_RUNNER_UEFI_BINARY}" == "" ]; then
   [ -e "/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2"
   [ -e "/usr/share/OVMF/OVMF_CODE_4M.fd" ] && QEMU_RUNNER_UEFI_BINARY="/usr/share/OVMF/OVMF_CODE_4M.fd"  
+  QEMU_RUNNER_SECURE_BOOT_VARS_FILE="/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
+  QEMU_RUNNER_CP_COMMAND="cp"
 else
-  QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-code.fd"
+  CODE_SUFFIX="code"
+  if [ "${QEMU_RUNNER_SECURE_BOOT}" == 1 ] ; then
+    CODE_SUFFIX="secure-code"
+  fi
+  QEMU_RUNNER_CP_COMMAND="flatpak run --command=cp org.virt_manager.virt-manager"
+  QEMU_RUNNER_SECURE_BOOT_VARS_FILE="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE//x86_64/i386}-vars.fd"
+  QEMU_RUNNER_UEFI_BINARY="/app/lib/extensions/Qemu/share/qemu/edk2-${QEMU_RUNNER_ARCHITECTURE}-${CODE_SUFFIX}.fd"
 fi
-
-
 
 if [ "${QEMU_RUNNER_DRY_RUN}" == "1" ] ; then
   DRY_RUN_ARGUMENTS=("echo")
@@ -555,6 +600,17 @@ if [ "${QEMU_RUNNER_MACHINE_TYPE}" == "uefi" ] ; then
     "-drive" "if=pflash,format=raw,readonly=on,file=${QEMU_RUNNER_UEFI_BINARY}"
     "-global" "driver=cfi.pflash01,property=secure,value=on"
   )
+
+  if [ "${QEMU_RUNNER_SECURE_BOOT}" == "1" ] ; then
+    if [ "${QEMU_RUNNER_OVERWRITE_NVRAM}" == "1" ] || [ ! -e "${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE}" ]; then
+      rm "${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE}" || true &>/dev/null
+      ${QEMU_RUNNER_CP_COMMAND} -f "${QEMU_RUNNER_SECURE_BOOT_VARS_FILE}" "${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE}"
+    fi
+    MACHINE_ARGUMENTS+=(
+      "-drive" "if=pflash,format=raw,file=${QEMU_RUNNER_SECURE_BOOT_NVRAM_FILE}"
+    )
+  fi
+
 fi
 
 if [ "${QEMU_RUNNER_VSOCK}" == "1" ] ; then 
