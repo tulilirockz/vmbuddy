@@ -420,6 +420,8 @@ if [ "${QEMU_RUNNER_NETWORK}" == "1" ] ; then
   NETWORK_ARGUMENTS+=( "-net" "user${PORTS_STRING}")
 fi 
 
+
+
 if [ "${QEMU_RUNNER_DISPLAY_TYPE}" == "console" ] ; then
   if [ "${QEMU_RUNNER_ACCELERATION_TYPE}" != "none" ]  ; then
     printf "%s\n" "INFO: Disabling video acceleration because display mode is console"
@@ -439,6 +441,8 @@ if [ "${QEMU_RUNNER_DISPLAY_TYPE}" == "console" ] ; then
     "-mon" "console"
   )
 fi 
+
+##
 
 QEMU_DISPLAY_STRING=""
 if [ "${QEMU_RUNNER_DISPLAY_TYPE}" == "gtk" ] ; then
@@ -490,6 +494,8 @@ if [ "${QEMU_RUNNER_SANDBOX}" == "1" ] ; then
   fi
 fi
 
+## NEED TO IMPLEMENT
+
 if [ "${QEMU_RUNNER_TPM2}" == "1" ] ; then
   pkill swtpm || true
   pkill swtpm_setup || true
@@ -523,6 +529,8 @@ if [ "${QEMU_RUNNER_TPM2}" == "1" ] ; then
   )
 fi
 
+##
+
 if [ -n "${QEMU_RUNNER_IMAGE_FILES[*]}" ] ; then
   IMAGE_FILE_ARGUMENTS=(
     "-device" "virtio-scsi-pci,id=scsi"
@@ -555,6 +563,8 @@ if [ -n "${QEMU_RUNNER_IMAGE_FILES[*]}" ] ; then
   fi 
 fi
 
+##
+
 if [ "${QEMU_RUNNER_AUDIO_TYPE}" == "ich9" ] ; then
   AUDIO_ARGUMENTS=(
     "-device" "ich9-intel-hda,id=sound0,bus=pcie.0,addr=0x1b"
@@ -577,6 +587,8 @@ if [ "${QEMU_RUNNER_AUDIO_TYPE}" == "pulseaudio" ] ; then
   )
 fi
 
+##
+
 if [ "${QEMU_RUNNER_ARCHITECTURE}" != "$(uname -m)" ] ; then
   MACHINE_ARGUMENTS=(
     "-machine" "virt,accel=tcg,usb=off,virtualization=true,secure=true"
@@ -588,6 +600,8 @@ else
     "-enable-kvm"
   )
 fi
+
+##
 
 if [[ "${QEMU_RUNNER_ARCHITECTURE}" =~ "x86" ]] ; then
   MACHINE_ARGUMENTS=(
@@ -612,6 +626,7 @@ if [ "${QEMU_RUNNER_MACHINE_TYPE}" == "uefi" ] ; then
   fi
 
 fi
+##
 
 if [ "${QEMU_RUNNER_VSOCK}" == "1" ] ; then 
   VSOCK_ARGUMENTS=("-device" "vhost-vsock-pci,guest-cid=${QEMU_RUNNER_VSOCK_CID}")

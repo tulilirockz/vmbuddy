@@ -1,0 +1,23 @@
+[project]
+name = "vmbuddy"
+version = "0.1.0"
+description = "Virtual machine program thing" # FIXME: 
+readme = "README.md"
+authors = [
+    { name = "Tulip Blossom", email = "tulilirockz@outlook.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+vmbuddy = "vmbuddy:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.3",
+    "ruff>=0.17.8",
+]
