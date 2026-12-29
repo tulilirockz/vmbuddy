@@ -513,8 +513,8 @@ def main(sysargs: list[str] = sys.argv) -> int:
     _ = parser.add_argument(
         "--create",
         help="Create specified images",
-        default=strtobool(get_envvar("CREATE_IMAGE")),
         action="store_true",
+        default=strtobool(get_envvar("CREATE_IMAGE")),
     )
     _ = parser.add_argument(
         "--create-size",
@@ -595,33 +595,33 @@ def main(sysargs: list[str] = sys.argv) -> int:
         "--ram",
         help="RAM to be allocated to the virtual machine",
         type=str,
-        default="4G",
+        default=get_envvar("RAM", "4G"),
     )
     _ = parser.add_argument(
         "--cpu",
         help="Virtual CPUs to be allocated to the virtual machine",
         type=int,
-        default=math.ceil(multiprocessing.cpu_count() / 2),
+        default=get_envvar("CPUS", math.ceil(multiprocessing.cpu_count() / 2)),
         choices=list(range(multiprocessing.cpu_count() + 1))[1:],
     )
     _ = parser.add_argument(
         "--audio",
         help="Type of audio to be virtualized",
         choices=list(SupportedAudio),
-        default=default_audio(),
+        default=get_envvar("AUDIO_TYPE", default_audio()),
         type=SupportedAudio,
     )
     _ = parser.add_argument(
         "--state-dir",
         help="State directory for storage",
-        default=state_dir,
+        default=get_envvar("STATE_DIR", state_dir),
     )
     _ = parser.add_argument(
         "--nvram",
         "--nvram-file",
         help="Path to NVRAM to store Secure Boot variables",
         type=Path,
-        default=state_dir.joinpath("nvram.fd"),
+        default=get_envvar("NVRAM_FILE", state_dir.joinpath("nvram.fd")),
     )
     vars_file_action = parser.add_argument(
         "--vars",
@@ -629,47 +629,54 @@ def main(sysargs: list[str] = sys.argv) -> int:
         dest="nvram_vars",
         help="Vars file to use as a template for NVRAM for Secure Boot",
         type=Path,
-        default=Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        default=get_envvar(
+            "VARS_FILE", Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd")
+        ),
     )
     _ = parser.add_argument(
         "--overwrite-nvram",
         help="Overwrite existing NVRAM",
         action="store_true",
+        default=strtobool(get_envvar("OVERWRITE_NVRAM")),
     )
     _ = parser.add_argument(
         "--dry-run",
         help="Display finalized QEMU arguments without running",
         action="store_true",
+        default=strtobool(get_envvar("DRY_RUN")),
     )
     _ = parser.add_argument(
         "--flatpak",
         "-f",
         help="Run with Flatpak QEMU",
         action="store_true",
+        default=strtobool(get_envvar("FLATPAK")),
     )
     _ = parser.add_argument(
         "--no-vsock",
         help="Disable vsock integration",
         action="store_false",
         dest="vsock",
+        default=not strtobool(get_envvar("VSOCK_DISABLE")),
     )
     _ = parser.add_argument(
         "--no-secure-boot",
         help="Launch without Secure Boot support",
         action="store_false",
         dest="secure_boot",
+        default=not strtobool(get_envvar("SECURE_BOOT_DISABLE")),
     )
     _ = parser.add_argument(
         "--vsock-cid",
         help="ID for VSock socket",
         type=int,
-        default=random.randint(10000, 90000),
+        default=get_envvar("VSOCK_CID", random.randint(10000, 90000)),
     )
     _ = parser.add_argument(
         "--log-level",
         help="Logging level",
         type=SupportedLogging,
-        default=SupportedLogging.INFO,
+        default=get_envvar("LOG_LEVEL", SupportedLogging.INFO),
     )
     # FIXME: add more env var handling here
     _ = parser.add_argument(
@@ -677,36 +684,44 @@ def main(sysargs: list[str] = sys.argv) -> int:
         help="Launch without TPM2 emulation",
         action="store_false",
         dest="tpm",
+        default=not strtobool(get_envvar("TPM2_DISABLE")),
     )
     _ = parser.add_argument(
         "--no-sandbox",
         help="Launch without QEMU sandboxing",
         action="store_false",
         dest="sandbox",
+        default=not strtobool(get_envvar("SANDBOX_DISABLE")),
     )
     _ = parser.add_argument(
         "--tpm-swtpm-binary",
         help="Binary used for TPM2 emulation",
         type=Path,
-        default=find_executable(os.environ["PATH"], "swtpm"),
+        default=get_envvar(
+            "TPM2_SWTPM_BINARY", find_executable(os.environ["PATH"], "swtpm")
+        ),
     )
     _ = parser.add_argument(
         "--tpm-swtpm-setup-binary",
         help="Binary used for setting up TPM2 emulation",
         type=Path,
-        default=find_executable(os.environ["PATH"], "swtpm_setup"),
+        default=get_envvar(
+            "TPM2_SWTPM_SETUP",
+            find_executable(os.environ["PATH"], "swtpm_setup"),
+        ),
     )
     _ = parser.add_argument(
         "--tpm-state-dir",
         help="Path to store TPM2 state",
         type=Path,
-        default=state_dir.joinpath("tpmstate"),
+        default=get_envvar("TPM2_STATE_DIR", state_dir.joinpath("tpmstate")),
     )
     _ = parser.add_argument(
         "--version",
         dest="show_version",
         help="Display version",
         action="store_true",
+        default=strtobool(get_envvar("VERSION")),
     )
     _ = parser.add_argument(
         "--ssh",
@@ -714,18 +729,19 @@ def main(sysargs: list[str] = sys.argv) -> int:
         dest="ssh_vsock",
         help="Attempt to initialize connection via SSH to guest's VSock",
         action="store_true",
+        default=strtobool(get_envvar("VSOCK")),
     )
     _ = parser.add_argument(
         "--user",
         "--ssh-user",
         dest="ssh_user",
         help="User for SSH VSock connection",
-        default=pwd.getpwuid(os.getuid())[0],
+        default=get_envvar("SSH_USER", pwd.getpwuid(os.getuid())[0]),
     )
     _ = parser.add_argument(
         "--ssh-tries",
         help="Number of tries before canceling SSH connection",
-        default=10,
+        default=get_envvar("SSH_TRIES", 10),
     )
     # FIXME: implement --user flag for sshing to vsock on VM start
 
