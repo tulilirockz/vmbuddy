@@ -524,6 +524,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     )
     _ = parser.add_argument(
         "--volumes",
+        "-v",
         nargs="+",
         help="Volumes to be mounted (same format as podman)",
         type=paired_volume,
@@ -531,6 +532,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     )
     _ = parser.add_argument(
         "--ports",
+        "-p",
         nargs="+",
         help="Ports to be forwarded (same format as podman)",
         type=paired_port,
@@ -562,6 +564,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     )
     _ = parser.add_argument(
         "--machine",
+        "-m",
         help="Type of the machine to be virtualized",
         choices=list(SupportedMachines),
         default=get_envvar(
@@ -574,6 +577,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     )
     _ = parser.add_argument(
         "--acceleration",
+        "-a",
         help="Type of graphics acceleration to be used",
         choices=list(SupportedAcceleration),
         default=get_envvar(
@@ -593,6 +597,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     )
     _ = parser.add_argument(
         "--ram",
+        "-r",
         help="RAM to be allocated to the virtual machine",
         type=str,
         default=get_envvar("RAM", "4G"),
@@ -678,7 +683,6 @@ def main(sysargs: list[str] = sys.argv) -> int:
         type=SupportedLogging,
         default=get_envvar("LOG_LEVEL", SupportedLogging.INFO),
     )
-    # FIXME: add more env var handling here
     _ = parser.add_argument(
         "--no-tpm",
         help="Launch without TPM2 emulation",
@@ -726,6 +730,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     _ = parser.add_argument(
         "--ssh",
         "--ssh-vsock",
+        "-s",
         dest="ssh_vsock",
         help="Attempt to initialize connection via SSH to guest's VSock",
         action="store_true",
@@ -734,6 +739,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     _ = parser.add_argument(
         "--user",
         "--ssh-user",
+        "-u",
         dest="ssh_user",
         help="User for SSH VSock connection",
         default=get_envvar("SSH_USER", pwd.getpwuid(os.getuid())[0]),
@@ -743,7 +749,6 @@ def main(sysargs: list[str] = sys.argv) -> int:
         help="Number of tries before canceling SSH connection",
         default=get_envvar("SSH_TRIES", 10),
     )
-    # FIXME: implement --user flag for sshing to vsock on VM start
 
     vmconfig: VMConfig = VMConfig(vars(parser.parse_args(sysargs[1:])))
     if vmconfig.show_version:
