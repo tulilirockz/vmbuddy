@@ -1,26 +1,24 @@
-import argparse
-import itertools
-import pwd
-import signal
-import time
-import re
-import random
-from sqlite3.dbapi2 import Time
-import subprocess
-from subprocess import PIPE, CalledProcessError, Popen
-import sys
+from argparse import ArgumentParser
+from dataclasses import dataclass
 from enum import StrEnum, auto
+from pathlib import Path
+from subprocess import CalledProcessError
+from typing import Any, Final
+import argparse
+import importlib.metadata
+import json
 import logging
 import math
 import multiprocessing
 import os
 import platform
-from random import choices
-from typing import Any, Final, NamedTuple
-from dataclasses import dataclass
-from argparse import Action, ArgumentParser
-from pathlib import Path
-import importlib.metadata
+import pwd
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
 
 SUCCESSFUL_EXIT: Final[int] = 0
 FAILURE_EXIT: Final[int] = 1
@@ -31,6 +29,22 @@ PROGRAM_NAME: Final[str] = "vmbuddy"
 class Volume:
     path: Path
     tag: str
+
+
+@dataclass
+class FlatpakInstance:
+    instance: str
+    pid: str
+    application: str
+    runtime: str
+
+    @staticmethod
+    def from_dict(dict_raw: dict[str, str]) -> FlatpakInstance:
+        return FlatpakInstance(**dict_raw)
+
+    @staticmethod
+    def from_list(list_raw: list[dict[str, str]]) -> list[FlatpakInstance]:
+        return list(map(FlatpakInstance.from_dict, list_raw))
 
 
 @dataclass
@@ -127,12 +141,15 @@ class SupportedLogging(StrEnum):
 
 
 def run_with_log(
-    logger: logging.Logger, command: list[str]
-) -> subprocess.CompletedProcess[bytes]:
+    logger: logging.Logger, command: list[str], wait: bool = True
+) -> subprocess.Popen[bytes]:
     logger.debug(f"Executing command {command}")
-    ret = subprocess.run(command)
-    if ret.check_returncode():
+    ret = subprocess.Popen(command)
+    if wait:
+        _ = ret.wait()
+    if ret.returncode != 0:
         logger.error(f"Failed executing command {command}")
+        raise subprocess.CalledProcessError(ret.returncode, command)
     return ret
 
 
@@ -192,6 +209,7 @@ class VMConfig:
     ssh_vsock: bool
     ssh_user: str
     ssh_tries: int
+    detach: bool
 
     def __init__(self, dictionary: dict[str, Any]):
         for k, v in dictionary.items():
@@ -216,7 +234,7 @@ class VMConfig:
         if not self.flatpak:
             return
         self.qemu_binary = Path(
-            f"flatpak run --command=/app/lib/extensions/bin/qemu-system-{self.architecture} org.virt_manager.virt-manager"
+            f"flatpak run --verbose --command=/app/lib/extensions/bin/qemu-system-{self.architecture} org.virt_manager.virt-manager"
         )
         self.tpm_swtpm_binary = Path(
             "flatpak run --command=/app/lib/extensions/bin/swtpm org.virt_manager.virt-manager"
@@ -728,6 +746,13 @@ def main(sysargs: list[str] = sys.argv) -> int:
         default=strtobool(get_envvar("VERSION")),
     )
     _ = parser.add_argument(
+        "--detach",
+        "-d",
+        help="Disable reaping the QEMU process after executing",
+        action="store_true",
+        default=strtobool(get_envvar("DETACH")),
+    )
+    _ = parser.add_argument(
         "--ssh",
         "--ssh-vsock",
         "-s",
@@ -798,18 +823,25 @@ def main(sysargs: list[str] = sys.argv) -> int:
     final_command = build_qemu_command(executor, vmconfig)
     # This allows us to handle a parallel SSH connection to the VM
 
+    executor.debug(f"Executing QEMU process {final_command}")
     pop = subprocess.Popen(
         final_command,
-        stderr=subprocess.STDOUT
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE
         if not vmconfig.ssh_vsock
         else subprocess.DEVNULL,
     )
 
-    if not vmconfig.ssh_vsock:
+    if not vmconfig.ssh_vsock and not vmconfig.detach:
         try:
             _ = os.waitpid(pop.pid, 0)
+            if pop.returncode != 0:
+                # This means
+                executor.error("QEMU process exited with non-zero exit code")
         except KeyboardInterrupt:
             pass
+        except ChildProcessError:
+            executor.error("QEMU process exited with non-zero exit code")
 
     if vmconfig.ssh_vsock and not vmconfig.dry_run:
         logging.info(
@@ -845,9 +877,21 @@ def main(sysargs: list[str] = sys.argv) -> int:
             except KeyboardInterrupt:
                 break
 
-    if vmconfig.flatpak:
-        _ = subprocess.run(["flatpak", "kill", "org.virt_manager.virt-manager"])
-    else:
+    if not vmconfig.detach:
+        if vmconfig.flatpak:
+            instances_raw = json.loads(
+                subprocess.run(
+                    ["flatpak", "ps", "--json"], capture_output=True
+                ).stdout
+            )
+
+            instances = FlatpakInstance.from_list(instances_raw)
+            for instance in instances:
+                if int(instance.pid) == pop.pid:
+                    _ = run_with_log(
+                        executor, ["flatpak", "kill", f"{instance.instance}"]
+                    )
+            return SUCCESSFUL_EXIT
         os.kill(pop.pid, signal.SIGKILL)
 
     return SUCCESSFUL_EXIT
