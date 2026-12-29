@@ -446,7 +446,9 @@ def build_qemu_command(logger: logging.Logger, vmconf: VMConfig) -> list[str]:
             final_command.extend(
                 ["-device", f"vhost-vsock-pci,guest-cid={vmconf.vsock_cid}"]
             )
-            logger.info(f"VSock exposed at {vmconf.vsock_cid}")
+            logger.info(
+                f"VSock exposed. Connect with ssh {vmconf.ssh_user}@vsock%{vmconf.vsock_cid}"
+            )
 
     if iso_booting:
         final_command.extend(["-boot", "d"])
@@ -790,7 +792,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
 
     if vmconfig.ssh_vsock and not vmconfig.dry_run:
         logging.info(
-            f"SSH vsock connection requested, attempting to initialize conneciton with virtual machine on vsock {vmconfig.vsock_cid}"
+            f"SSH vsock connection requested, attempting to initialize conneciton with virtual machine on vsock. {vmconfig.vsock_cid}"
         )
         seconds = 3
         tries = 0
