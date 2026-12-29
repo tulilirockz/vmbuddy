@@ -1,12 +1,13 @@
 import argparse
 import itertools
+import pwd
 import signal
 import time
 import re
 import random
 from sqlite3.dbapi2 import Time
 import subprocess
-from subprocess import PIPE, CalledProcessError
+from subprocess import PIPE, CalledProcessError, Popen
 import sys
 from enum import StrEnum, auto
 import logging
@@ -188,6 +189,9 @@ class VMConfig:
     tpm_swtpm_setup_binary: Path
     tpm_state_dir: Path
     show_version: bool
+    ssh_vsock: bool
+    ssh_user: str
+    ssh_tries: int
 
     def __init__(self, dictionary: dict[str, Any]):
         for k, v in dictionary.items():
@@ -665,6 +669,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
         type=SupportedLogging,
         default=SupportedLogging.INFO,
     )
+    # FIXME: add more env var handling here
     _ = parser.add_argument(
         "--no-tpm",
         help="Launch without TPM2 emulation",
@@ -700,6 +705,25 @@ def main(sysargs: list[str] = sys.argv) -> int:
         dest="show_version",
         help="Display version",
         action="store_true",
+    )
+    _ = parser.add_argument(
+        "--ssh",
+        "--ssh-vsock",
+        dest="ssh_vsock",
+        help="Attempt to initialize connection via SSH to guest's VSock",
+        action="store_true",
+    )
+    _ = parser.add_argument(
+        "--user",
+        "--ssh-user",
+        dest="ssh_user",
+        help="User for SSH VSock connection",
+        default=pwd.getpwuid(os.getuid())[0],
+    )
+    _ = parser.add_argument(
+        "--ssh-tries",
+        help="Number of tries before canceling SSH connection",
+        default=10,
     )
     # FIXME: implement --user flag for sshing to vsock on VM start
 
@@ -750,19 +774,57 @@ def main(sysargs: list[str] = sys.argv) -> int:
     # FIXME: handle TPM2
     final_command = build_qemu_command(executor, vmconfig)
     # This allows us to handle a parallel SSH connection to the VM
-    pop = subprocess.Popen(final_command)
 
-    try:
+    pop = subprocess.Popen(
+        final_command,
+        stderr=subprocess.STDOUT
+        if not vmconfig.ssh_vsock
+        else subprocess.DEVNULL,
+    )
+
+    if not vmconfig.ssh_vsock:
+        try:
+            _ = os.waitpid(pop.pid, 0)
+        except KeyboardInterrupt:
+            pass
+
+    if vmconfig.ssh_vsock and not vmconfig.dry_run:
+        logging.info(
+            f"SSH vsock connection requested, attempting to initialize conneciton with virtual machine on vsock {vmconfig.vsock_cid}"
+        )
+        seconds = 3
+        tries = 0
         while True:
-            _ = input()
-    except KeyboardInterrupt:
-        if vmconfig.flatpak:
-            _ = subprocess.run(
-                ["flatpak", "kill", "org.virt_manager.virt-manager"]
-            )
-        else:
-            os.kill(pop.pid, signal.SIGKILL)
-            pop.terminate()
-            pop.kill()
+            try:
+                seconds = math.ceil(seconds * 1.5)
+                try:
+                    sshcon = run_with_log(
+                        executor,
+                        [
+                            "ssh",
+                            "-q",
+                            f"{vmconfig.ssh_user}@vsock%{vmconfig.vsock_cid}",
+                        ],
+                    )
+                    if sshcon.returncode == 0:
+                        return SUCCESSFUL_EXIT
+                except CalledProcessError:
+                    executor.error(
+                        f"Retrying SSH connection in {seconds} seconds"
+                    )
+                time.sleep(seconds)
+                tries += 1
+                if tries == vmconfig.ssh_tries:
+                    logging.debug(
+                        f"Stopping backoff after {vmconfig.ssh_tries} tries"
+                    )
+                    break
+            except KeyboardInterrupt:
+                break
+
+    if vmconfig.flatpak:
+        _ = subprocess.run(["flatpak", "kill", "org.virt_manager.virt-manager"])
+    else:
+        os.kill(pop.pid, signal.SIGKILL)
 
     return SUCCESSFUL_EXIT
