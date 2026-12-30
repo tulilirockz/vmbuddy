@@ -194,6 +194,7 @@ class VMConfig:
     nvram: Path
     nvram_vars: Path
     overwrite_nvram: bool
+    overwrite_tpm: bool
     dry_run: bool
     flatpak: bool
     vsock: bool
@@ -413,6 +414,18 @@ def build_qemu_command(logger: logging.Logger, vmconf: VMConfig) -> list[str]:
         case _:
             pass
 
+    if vmconf.tpm:
+        final_command.extend(
+            [
+                "-chardev",
+                f"socket,id=chrtpm,path={vmconf.tpm_state_dir}/swtpm-sock",
+                "-tpmdev",
+                "emulator,id=tpm0,chardev=chrtpm",
+                "-device",
+                "tpm-tis,tpmdev=tpm0",
+            ]
+        )
+
     if str(vmconf.architecture) != platform.machine():
         final_command.extend(
             [
@@ -442,20 +455,22 @@ def build_qemu_command(logger: logging.Logger, vmconf: VMConfig) -> list[str]:
         )
 
         copy_command: list[str] = []
-        if vmconf.overwrite_nvram:
+        if vmconf.overwrite_nvram or not vmconf.nvram.exists():
             vmconf.nvram.unlink()
-        if vmconf.flatpak:
-            copy_command.extend(
-                "flatpak run --command=cp org.virt_manager.virt-manager".split(
-                    " "
+            if vmconf.flatpak:
+                copy_command.extend(
+                    "flatpak run --command=cp org.virt_manager.virt-manager".split(
+                        " "
+                    )
                 )
+            else:
+                copy_command = ["cp"]
+
+            copy_command.extend(
+                ["-f", f"{vmconf.nvram_vars}", f"{vmconf.nvram}"]
             )
-        else:
-            copy_command = ["cp"]
+            _ = run_with_log(logger, copy_command)
 
-        copy_command.extend(["-f", f"{vmconf.nvram_vars}", f"{vmconf.nvram}"])
-
-        _ = run_with_log(logger, copy_command)
         final_command.extend(
             ["-drive", f"if=pflash,format=raw,file={vmconf.nvram}"]
         )
@@ -663,6 +678,12 @@ def main(sysargs: list[str] = sys.argv) -> int:
         default=strtobool(get_envvar("OVERWRITE_NVRAM")),
     )
     _ = parser.add_argument(
+        "--overwrite-tpm",
+        help="Overwrite existing tpm2 state",
+        action="store_true",
+        default=strtobool(get_envvar("OVERWRITE_TPM")),
+    )
+    _ = parser.add_argument(
         "--dry-run",
         help="Display finalized QEMU arguments without running",
         action="store_true",
@@ -805,7 +826,11 @@ def main(sysargs: list[str] = sys.argv) -> int:
     executor = logging.getLogger(f"{__name__}.executor")
     if vmconfig.create:
         for image in vmconfig.target_images:
-            if not image.exists():
+            # We don't want to also allocate space for ISOs
+            if (
+                not image.exists()
+                and str(image.resolve()).split(".")[-1] != "iso"
+            ):
                 try:
                     _ = run_with_log(
                         executor,
@@ -819,12 +844,26 @@ def main(sysargs: list[str] = sys.argv) -> int:
                 except CalledProcessError:
                     return FAILURE_EXIT
 
-    # FIXME: handle TPM2
     final_command = build_qemu_command(executor, vmconfig)
-    # This allows us to handle a parallel SSH connection to the VM
+
+    tpm_process = None
+    if vmconfig.tpm:
+        tpm_command: list[str] = []
+        tpm_command.extend(str(vmconfig.tpm_swtpm_binary).split(" "))
+        tpm_process = subprocess.Popen(
+            tpm_command
+            + [
+                "socket",
+                "--tpmstate",
+                f"dir={vmconfig.tpm_state_dir}",
+                "--tpm2",
+                "--ctrl",
+                f"type=unixio,path={vmconfig.tpm_state_dir}/swtpm-sock",
+            ]
+        )
 
     executor.debug(f"Executing QEMU process {final_command}")
-    pop = subprocess.Popen(
+    qemu_process = subprocess.Popen(
         final_command,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE
@@ -834,8 +873,8 @@ def main(sysargs: list[str] = sys.argv) -> int:
 
     if not vmconfig.ssh_vsock and not vmconfig.detach:
         try:
-            _ = os.waitpid(pop.pid, 0)
-            if pop.returncode != 0:
+            _ = os.waitpid(qemu_process.pid, 0)
+            if qemu_process.returncode != 0:
                 # This means
                 executor.error("QEMU process exited with non-zero exit code")
         except KeyboardInterrupt:
@@ -878,8 +917,12 @@ def main(sysargs: list[str] = sys.argv) -> int:
                 break
 
     if not vmconfig.detach:
+        tpm_process_pid = 0
+        if vmconfig.tpm and tpm_process:
+            tpm_process_pid = tpm_process.pid
+            tpm_process.kill()
         if vmconfig.flatpak:
-            instances_raw = json.loads(
+            instances_raw: list[dict[str, str]] = json.loads(
                 subprocess.run(
                     ["flatpak", "ps", "--json"], capture_output=True
                 ).stdout
@@ -887,11 +930,14 @@ def main(sysargs: list[str] = sys.argv) -> int:
 
             instances = FlatpakInstance.from_list(instances_raw)
             for instance in instances:
-                if int(instance.pid) == pop.pid:
+                if (
+                    int(instance.pid) == qemu_process.pid
+                    or int(instance.pid) == tpm_process_pid
+                ):
                     _ = run_with_log(
                         executor, ["flatpak", "kill", f"{instance.instance}"]
                     )
             return SUCCESSFUL_EXIT
-        os.kill(pop.pid, signal.SIGKILL)
+        qemu_process.kill()
 
     return SUCCESSFUL_EXIT
