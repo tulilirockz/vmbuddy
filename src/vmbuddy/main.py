@@ -486,9 +486,6 @@ def build_qemu_command(logger: logging.Logger, vmconf: VMConfig) -> list[str]:
     if iso_booting:
         final_command.extend(["-boot", "d"])
 
-    if vmconf.dry_run:
-        final_command.insert(0, "echo")
-
     final_command.extend(
         [
             "-device",
@@ -850,9 +847,8 @@ def main(sysargs: list[str] = sys.argv) -> int:
     if vmconfig.tpm:
         tpm_command: list[str] = []
         tpm_command.extend(str(vmconfig.tpm_swtpm_binary).split(" "))
-        tpm_process = subprocess.Popen(
-            tpm_command
-            + [
+        tpm_command.extend(
+            [
                 "socket",
                 "--tpmstate",
                 f"dir={vmconfig.tpm_state_dir}",
@@ -861,7 +857,15 @@ def main(sysargs: list[str] = sys.argv) -> int:
                 f"type=unixio,path={vmconfig.tpm_state_dir}/swtpm-sock",
             ]
         )
+        if vmconfig.dry_run:
+            logging.info(tpm_command)
+        else:
+            tpm_process = subprocess.Popen(tpm_command)
 
+    if vmconfig.dry_run:
+        logging.info(final_command)
+        return SUCCESSFUL_EXIT
+    
     executor.debug(f"Executing QEMU process {final_command}")
     qemu_process = subprocess.Popen(
         final_command,
