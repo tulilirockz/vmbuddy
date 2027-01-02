@@ -456,8 +456,10 @@ def build_qemu_command(logger: logging.Logger, vmconf: VMConfig) -> list[str]:
 
         copy_command: list[str] = []
         if vmconf.overwrite_nvram or not vmconf.nvram.exists():
-            vmconf.nvram.unlink()
+            if vmconf.overwrite_nvram:
+                vmconf.nvram.unlink()
             if vmconf.flatpak:
+                vmconf.nvram.parent.mkdir(parents=True)
                 copy_command.extend(
                     "flatpak run --command=cp org.virt_manager.virt-manager".split(
                         " "
@@ -845,6 +847,8 @@ def main(sysargs: list[str] = sys.argv) -> int:
 
     tpm_process = None
     if vmconfig.tpm:
+        if not vmconfig.tpm_state_dir.exists():
+            vmconfig.tpm_state_dir.mkdir(parents=True)
         tpm_command: list[str] = []
         tpm_command.extend(str(vmconfig.tpm_swtpm_binary).split(" "))
         tpm_command.extend(
@@ -865,7 +869,7 @@ def main(sysargs: list[str] = sys.argv) -> int:
     if vmconfig.dry_run:
         logging.info(final_command)
         return SUCCESSFUL_EXIT
-    
+
     executor.debug(f"Executing QEMU process {final_command}")
     qemu_process = subprocess.Popen(
         final_command,
@@ -881,10 +885,12 @@ def main(sysargs: list[str] = sys.argv) -> int:
             if qemu_process.returncode != 0:
                 # This means
                 executor.error("QEMU process exited with non-zero exit code")
+                executor.error(qemu_process.communicate())
         except KeyboardInterrupt:
             pass
         except ChildProcessError:
             executor.error("QEMU process exited with non-zero exit code")
+            executor.error(qemu_process.communicate())
 
     if vmconfig.ssh_vsock and not vmconfig.dry_run:
         logging.info(
