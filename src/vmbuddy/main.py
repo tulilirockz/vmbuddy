@@ -235,7 +235,7 @@ class VMConfig:
         if not self.flatpak:
             return
         self.qemu_binary = Path(
-            f"flatpak run --verbose --command=/app/lib/extensions/bin/qemu-system-{self.architecture} org.virt_manager.virt-manager"
+            f"flatpak run --command=/app/lib/extensions/bin/qemu-system-{self.architecture} org.virt_manager.virt-manager"
         )
         self.tpm_swtpm_binary = Path(
             "flatpak run --command=/app/lib/extensions/bin/swtpm org.virt_manager.virt-manager"
